@@ -87,6 +87,11 @@ class Payroll
         return $this->start_date;
     }
 
+    public function getPayDate()
+    {
+        return $this->pay_date;
+    }
+
     public function withholdTax(?float $amount): ?float
     {
         $amount = min($this->getNetEarnings(), $amount);
