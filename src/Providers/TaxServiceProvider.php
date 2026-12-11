@@ -5,6 +5,8 @@ namespace Appleton\Taxes\Providers;
 use Appleton\Taxes\Classes\PayrollLiabilities\CompanyPayroll;
 use Appleton\Taxes\Classes\PayrollLiabilities\Liabilities\BasePayrollLiability;
 use Appleton\Taxes\Classes\WorkerTaxes\Payroll;
+use Appleton\Taxes\Classes\WorkerTaxes\Taxes\BaseLocalIncome;
+use Appleton\Taxes\Classes\WorkerTaxes\Taxes\BaseStateIncome;
 use Appleton\Taxes\Classes\WorkerTaxes\Taxes\BaseStateUnemployment;
 use Appleton\Taxes\Classes\WorkerTaxes\Taxes\BaseTax;
 use Appleton\Taxes\Classes\WorkerTaxes\Taxes\StateUnemployment;
@@ -1487,17 +1489,25 @@ class TaxServiceProvider extends ServiceProvider
         \Appleton\Taxes\Countries\US\Wyoming\WyomingUnemployment\WyomingUnemployment::class,
     ];
 
-    private function getImplementations($interface)
+    private static function getImplementations($interface)
     {
         return array_reverse(array_map('basename', glob(dirname((new \ReflectionClass($interface))->getFileName()) . '/V*', GLOB_ONLYDIR)));
     }
 
-    private function resolveImplementation($interface, $date)
+    public static function resolveImplementation($interface, $date)
     {
         $basename = class_basename($interface);
         $namespace = substr($interface, 0, -strlen($basename) - 1);
-        foreach ($this->getImplementations($interface) as $implementation) {
-            if ($date->diffInDays(Carbon::createFromFormat('Ymd', substr($implementation, 1)), false) <= 0) {
+        foreach (self::getImplementations($interface) as $implementation) {
+            $version = substr($implementation, 1);
+            if ($date->year < 2027 && $version >= '20270101') {
+                continue;
+            }
+            // Keep the installed Carbon 2 comparison for historical runs only.
+            $effective = $date->year >= 2027
+                ? $version <= $date->format('Ymd')
+                : $date->diffInDays(Carbon::createFromFormat('Ymd', $version), false) <= 0;
+            if ($effective) {
                 return $namespace . '\\' . $implementation . '\\' . $basename;
             }
         }
@@ -1518,11 +1528,19 @@ class TaxServiceProvider extends ServiceProvider
                 switch ($interface::SCOPE) {
                     case BaseTax::SCOPE:
                         $payroll = $app->make(Payroll::class);
-                        $implementation = $this->resolveImplementation($interface, $payroll->getStartDate());
+                        // Preserve historical runs and work-based rules (e.g. workers' compensation).
+                        $byPayday = (defined($interface . '::TYPE') && $interface::TYPE === 'federal')
+                            || is_a($interface, BaseStateIncome::class, true)
+                            || is_a($interface, BaseLocalIncome::class, true)
+                            || is_a($interface, StateUnemployment::class, true);
+                        $date = $byPayday && $payroll->getPayDate()->year >= 2027
+                            ? $payroll->getPayDate()
+                            : $payroll->getStartDate();
+                        $implementation = self::resolveImplementation($interface, $date);
                         break;
                     case BasePayrollLiability::SCOPE:
                         $payroll = $app->make(CompanyPayroll::class);
-                        $implementation = $this->resolveImplementation($interface, $payroll->getDate());
+                        $implementation = self::resolveImplementation($interface, $payroll->getDate());
                         break;
                     default:
                         throw new UnexpectedValueException('Do not know how to register '.$interface);
