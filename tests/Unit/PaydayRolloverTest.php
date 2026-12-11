@@ -4,12 +4,14 @@ namespace Appleton\Taxes\Tests\Unit;
 
 use Appleton\Taxes\Classes\WorkerTaxes\Payroll;
 use Appleton\Taxes\Classes\WorkerTaxes\TaxableWage;
+use Appleton\Taxes\Countries\US\FederalIncome\FederalIncome;
 use Appleton\Taxes\Countries\US\Indiana\IndianaIncome\IndianaIncome;
 use Appleton\Taxes\Countries\US\Medicare\Medicare;
 use Appleton\Taxes\Countries\US\Medicare\MedicareEmployer;
 use Appleton\Taxes\Countries\US\NewYork\NewYorkIncome\NewYorkIncome;
 use Appleton\Taxes\Countries\US\SocialSecurity\SocialSecurity;
 use Appleton\Taxes\Countries\US\SocialSecurity\SocialSecurityEmployer;
+use Appleton\Taxes\Models\Countries\US\FederalIncomeTaxInformation;
 use Appleton\Taxes\Models\Countries\US\Indiana\IndianaIncomeTaxInformation;
 use Appleton\Taxes\Models\Countries\US\NewYork\NewYorkIncomeTaxInformation;
 use Appleton\Taxes\Providers\TaxServiceProvider;
@@ -24,7 +26,7 @@ class PaydayRolloverTest extends TestCase
         return [TaxServiceProvider::class];
     }
 
-    private function pay(string $date, float $gross, array $prior = []): void
+    private function pay(string $date, float $gross, array $prior = [], int $periods = 52): void
     {
         $this->app->instance(Payroll::class, $this->app->make(Payroll::class, ['parameters' => [
             'user' => null,
@@ -33,6 +35,7 @@ class PaydayRolloverTest extends TestCase
             'pay_date' => Carbon::parse($date),
             'earnings' => $gross,
             'total_earnings' => $gross,
+            'pay_periods' => $periods,
             'annual_taxable_wages' => collect($prior),
         ]]));
     }
@@ -81,6 +84,53 @@ class PaydayRolloverTest extends TestCase
             $this->app->instance(NewYorkIncomeTaxInformation::class, $form);
             $this->assertSame($tax, app(NewYorkIncome::class)->compute(new Collection()));
         }
+    }
+
+    public function test_federal_worksheet_on_december_work_paid_in_january(): void
+    {
+        // Pub. 15-T (2027), Worksheet 1A applied to the six schedules on page 12.
+        foreach ([
+            [FederalIncome::FILING_SINGLE, false, 1000, 76.77],
+            [FederalIncome::FILING_SINGLE, true, 1000, 132.40],
+            [FederalIncome::FILING_JOINTLY, false, 1500, 93.54],
+            [FederalIncome::FILING_JOINTLY, true, 1500, 154.80],
+            [FederalIncome::FILING_HEAD_OF_HOUSEHOLD, false, 1300, 91.46],
+            [FederalIncome::FILING_HEAD_OF_HOUSEHOLD, true, 1300, 163.02],
+        ] as [$status, $checked, $gross, $expected]) {
+            $this->pay('2027-01-08', $gross);
+            $form = FederalIncomeTaxInformation::getDefault();
+            $form->filing_status = $status;
+            $form->step_2_checked = $checked;
+            $this->app->instance(FederalIncomeTaxInformation::class, $form);
+            $this->assertSame($expected, app(FederalIncome::class)->compute(new Collection()));
+        }
+
+        $this->pay('2026-12-31', 1000);
+        $this->app->instance(FederalIncomeTaxInformation::class, FederalIncomeTaxInformation::getDefault());
+        $this->assertInstanceOf(\Appleton\Taxes\Countries\US\FederalIncome\V20240101\FederalIncome::class, app(FederalIncome::class));
+    }
+
+    public function test_federal_boundary_credits_extra_and_legacy_allowances(): void
+    {
+        $form = FederalIncomeTaxInformation::getDefault();
+        $this->app->instance(FederalIncomeTaxInformation::class, $form);
+
+        // With one payment per year, subtract $8,600. At $20,800 the rate becomes 12%.
+        foreach ([[29399.94, 1279.99], [29400.00, 1280.00], [29400.05, 1280.01]] as [$gross, $tax]) {
+            $this->pay('2027-01-08', $gross, [], 1);
+            $this->assertSame($tax, app(FederalIncome::class)->compute(new Collection()));
+        }
+
+        $form->dependents_deduction_amount = 5200;
+        $form->extra_withholding = 15;
+        $this->pay('2027-01-08', 1000);
+        $this->assertSame(15.0, app(FederalIncome::class)->compute(new Collection()));
+
+        $form->form_version = '2019';
+        $form->exemptions = 2;
+        $form->additional_withholding = 7;
+        $this->pay('2027-01-08', 1000);
+        $this->assertSame(83.77, app(FederalIncome::class)->compute(new Collection()));
     }
 
     public function test_indiana_rate_starts_on_payday(): void
