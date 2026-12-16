@@ -1,0 +1,36 @@
+<?php
+
+namespace Appleton\Taxes\Countries\US\Alabama\AlabamaIncome\V20270101;
+
+use Appleton\Taxes\Countries\US\Alabama\AlabamaIncome\V20230101\AlabamaIncome as AlabamaIncome2023;
+use Illuminate\Database\Eloquent\Collection;
+
+// The temporary overtime exclusion expired June 30, 2025. Use taxable wages,
+// including overtime, prospectively and leave previous payrolls reproducible.
+// https://www.revenue.alabama.gov/notice-overtime-exemption-ends-june-30-2025/
+class AlabamaIncome extends AlabamaIncome2023
+{
+    // Alabama withholding booklet, pp. 7–8. The lower tiers include both limits.
+    // https://www.revenue.alabama.gov/wp-content/uploads/2026/01/whbooklet_0126.pdf
+    public const DEPENDENT_EXEMPTION_BRACKETS = [
+        [0, 1000],
+        [50000.01, 500],
+        [100000.01, 300],
+    ];
+
+    public function compute(Collection $tax_areas): float
+    {
+        if ($this->isUserClaimingExemption()) {
+            return 0.0;
+        }
+
+        $annual = $this->getTaxAmountFromTaxBrackets($this->getAdjustedEarnings(), $this->getTaxBrackets());
+        $amount = round(
+            $annual / $this->payroll->pay_periods + $this->getSupplementalIncomeTax() + $this->getAdditionalWithholding(),
+            2
+        );
+        $this->tax_total = $this->payroll->withholdTax($amount);
+
+        return round($this->tax_total, 2);
+    }
+}

@@ -2,8 +2,13 @@
 
 namespace Appleton\Taxes\Tests\Unit;
 
+use Appleton\Taxes\Classes\WorkerTaxes\AreaIncome;
+use Appleton\Taxes\Classes\WorkerTaxes\GeoPoint;
 use Appleton\Taxes\Classes\WorkerTaxes\Payroll;
 use Appleton\Taxes\Classes\WorkerTaxes\TaxableWage;
+use Appleton\Taxes\Classes\WorkerTaxes\Wage;
+use Appleton\Taxes\Classes\WorkerTaxes\WageType;
+use Appleton\Taxes\Countries\US\Alabama\AlabamaIncome\AlabamaIncome;
 use Appleton\Taxes\Countries\US\FederalIncome\FederalIncome;
 use Appleton\Taxes\Countries\US\Indiana\IndianaIncome\IndianaIncome;
 use Appleton\Taxes\Countries\US\Medicare\Medicare;
@@ -11,9 +16,11 @@ use Appleton\Taxes\Countries\US\Medicare\MedicareEmployer;
 use Appleton\Taxes\Countries\US\NewYork\NewYorkIncome\NewYorkIncome;
 use Appleton\Taxes\Countries\US\SocialSecurity\SocialSecurity;
 use Appleton\Taxes\Countries\US\SocialSecurity\SocialSecurityEmployer;
+use Appleton\Taxes\Models\Countries\US\Alabama\AlabamaIncomeTaxInformation;
 use Appleton\Taxes\Models\Countries\US\FederalIncomeTaxInformation;
 use Appleton\Taxes\Models\Countries\US\Indiana\IndianaIncomeTaxInformation;
 use Appleton\Taxes\Models\Countries\US\NewYork\NewYorkIncomeTaxInformation;
+use Appleton\Taxes\Models\GovernmentalUnitArea;
 use Appleton\Taxes\Providers\TaxServiceProvider;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Collection;
@@ -26,7 +33,7 @@ class PaydayRolloverTest extends TestCase
         return [TaxServiceProvider::class];
     }
 
-    private function pay(string $date, float $gross, array $prior = [], int $periods = 52): void
+    private function pay(string $date, float $gross, array $prior = [], int $periods = 52, array $areas = []): void
     {
         $this->app->instance(Payroll::class, $this->app->make(Payroll::class, ['parameters' => [
             'user' => null,
@@ -37,6 +44,7 @@ class PaydayRolloverTest extends TestCase
             'total_earnings' => $gross,
             'pay_periods' => $periods,
             'annual_taxable_wages' => collect($prior),
+            'area_incomes' => collect($areas),
         ]]));
     }
 
@@ -138,5 +146,52 @@ class PaydayRolloverTest extends TestCase
         $this->app->instance(IndianaIncomeTaxInformation::class, IndianaIncomeTaxInformation::getDefault());
         $this->pay('2027-01-01', 1000);
         $this->assertSame(29.0, app(IndianaIncome::class)->compute(new Collection()));
+    }
+
+    public function test_alabama_uses_all_taxable_shift_wages_and_actual_federal_withholding(): void
+    {
+        // Alabama withholding booklet, p. 7, M-2 at $850 weekly with $35.19 federal.
+        $alabama = AlabamaIncomeTaxInformation::getDefault();
+        $alabama->filing_status = AlabamaIncome::FILING_MARRIED;
+        $alabama->dependents = 2;
+        $this->app->instance(AlabamaIncomeTaxInformation::class, $alabama);
+        $this->app->instance(FederalIncomeTaxInformation::class, FederalIncomeTaxInformation::getDefault());
+        $area = new GovernmentalUnitArea();
+        $area->name = 'US';
+        $date = Carbon::parse('2026-12-23');
+        $location = new GeoPoint(32.36, -86.30);
+        $wages = collect([
+            new Wage(WageType::SHIFT, $date, $location, 75000, 0, 0, 2400, collect()),
+            new Wage(WageType::SHIFT, $date, $location, 10000, 0, 0, 240, collect(), null, true),
+        ]);
+        foreach (['2026-12-31', '2027-01-08'] as $payday) {
+            $this->pay($payday, 850, areas: ['US' => new AreaIncome($area, $wages, collect())]);
+            $federal = app(FederalIncome::class);
+            $federal->tax_total = 35.19;
+            $this->app->instance(FederalIncome::class, $federal);
+            $tax = app(AlabamaIncome::class);
+            if ($payday === '2026-12-31') {
+                $this->assertSame(39000.0, $tax->getAnnualGross());
+                $this->app->forgetInstance(FederalIncome::class);
+                continue;
+            }
+            $this->assertSame(44200.0, $tax->getAnnualGross());
+            $this->assertSame(29.59, $tax->compute(new Collection()));
+            $this->assertSame(58.77, $federal->compute(new Collection()));
+            $this->assertSame(28.41, app(AlabamaIncome::class)->compute(new Collection()));
+        }
+    }
+
+    public function test_alabama_dependent_allowances_include_the_upper_dollar_limit(): void
+    {
+        $this->app->instance(FederalIncomeTaxInformation::class, FederalIncomeTaxInformation::getDefault());
+        $form = AlabamaIncomeTaxInformation::getDefault();
+        $form->filing_status = AlabamaIncome::FILING_MARRIED;
+        $form->dependents = 2;
+        $this->app->instance(AlabamaIncomeTaxInformation::class, $form);
+        foreach ([[50000, 40000], [50000.01, 41000.01], [100000, 91000], [100000.01, 91400.01]] as [$gross, $expected]) {
+            $this->pay('2027-01-08', $gross, [], 1);
+            $this->assertEqualsWithDelta($expected, app(AlabamaIncome::class)->getAdjustedEarnings(), 0.001);
+        }
     }
 }
