@@ -33,8 +33,8 @@ class IndianaIncome extends BaseIndianaIncome
             return 0;
         }
 
-        $this->tax_total = $this->payroll->withholdTax(($this->getTaxAmountFromTaxBrackets($this->getAdjustedEarnings(), $this->getTaxBrackets()) / $this->payroll->pay_periods) + $this->tax_information->additional_withholding);
+        $annual = $this->getTaxAmountFromTaxBrackets($this->getAdjustedEarnings(), $this->getTaxBrackets());
 
-        return round($this->tax_total, 2);
+        return $this->recordRoundedTax($annual / $this->payroll->pay_periods + $this->tax_information->additional_withholding);
     }
 }

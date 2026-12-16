@@ -148,6 +148,56 @@ class PaydayRolloverTest extends TestCase
         $this->assertSame(29.0, app(IndianaIncome::class)->compute(new Collection()));
     }
 
+    public function test_rounded_amounts_match_withholding_and_remaining_net(): void
+    {
+        $this->app->instance(IndianaIncomeTaxInformation::class, IndianaIncomeTaxInformation::getDefault());
+        $this->pay('2027-01-08', 1.00);
+        foreach ([
+            [Medicare::class, 0.01, 0.99],
+            [MedicareEmployer::class, 0.01, 0.99],
+            [SocialSecurity::class, 0.06, 0.93],
+            [SocialSecurityEmployer::class, 0.06, 0.93],
+            [IndianaIncome::class, 0.03, 0.90],
+        ] as [$class, $amount, $remaining]) {
+            $tax = app($class);
+            $this->assertSame($amount, $tax->compute(new Collection()), $class);
+            $this->assertSame($amount, $tax->getAmount(), $class);
+            $this->assertEqualsWithDelta($remaining, app(Payroll::class)->getNetEarnings(), 1e-10, $class);
+        }
+    }
+
+    public function test_social_security_records_only_the_available_cent_after_other_deductions(): void
+    {
+        $this->pay('2027-01-08', 1.00);
+        app(Payroll::class)->withholdTax(0.99);
+        $tax = app(SocialSecurity::class);
+        $this->assertSame(0.01, $tax->compute(new Collection()));
+        $this->assertSame(0.01, $tax->getAmount());
+        $this->assertSame(0.0, app(Payroll::class)->getNetEarnings());
+    }
+
+    public function test_income_taxes_keep_whole_cents_through_sequential_deductions(): void
+    {
+        $this->app->instance(FederalIncomeTaxInformation::class, FederalIncomeTaxInformation::getDefault());
+        $this->app->instance(AlabamaIncomeTaxInformation::class, AlabamaIncomeTaxInformation::getDefault());
+        $this->app->instance(NewYorkIncomeTaxInformation::class, NewYorkIncomeTaxInformation::getDefault());
+        foreach ([AlabamaIncome::class, NewYorkIncome::class] as $state) {
+            $this->pay('2027-01-08', 850.45);
+            $remaining = 85045;
+            foreach ([FederalIncome::class, $state] as $class) {
+                $tax = app($class);
+                $amount = $tax->compute(new Collection());
+                $this->app->instance($class, $tax);
+                $this->assertGreaterThan(0, $amount);
+                $this->assertSame(round($amount, 2), $tax->getAmount());
+                $this->assertSame($amount, $tax->getAmount());
+                $remaining -= (int) round($amount * 100);
+                $this->assertEqualsWithDelta($remaining / 100, app(Payroll::class)->getNetEarnings(), 1e-10);
+            }
+            $this->app->forgetInstance(FederalIncome::class);
+        }
+    }
+
     public function test_alabama_uses_all_taxable_shift_wages_and_actual_federal_withholding(): void
     {
         // Alabama withholding booklet, p. 7, M-2 at $850 weekly with $35.19 federal.

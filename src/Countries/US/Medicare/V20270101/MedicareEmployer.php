@@ -10,6 +10,6 @@ class MedicareEmployer extends Medicare
 
     public function compute(Collection $tax_areas)
     {
-        return round($this->payroll->getEarnings() * static::TAX_RATE, 2);
+        return $this->recordRoundedTax($this->payroll->getEarnings() * static::TAX_RATE);
     }
 }

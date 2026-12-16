@@ -113,7 +113,6 @@ class NewYorkIncome extends BaseNewYorkIncome
             $amount = $this->getTaxAmountFromTaxBrackets($net, $this->getTaxBrackets()) / ($weekly ? 1 : $periods);
         }
 
-        $this->tax_total = $this->payroll->withholdTax(round($amount + $this->getAdditionalWithholding(), 2));
-        return round($this->tax_total, 2);
+        return $this->recordRoundedTax($amount + $this->getAdditionalWithholding());
     }
 }

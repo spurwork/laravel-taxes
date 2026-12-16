@@ -91,9 +91,7 @@ class FederalIncome extends BaseFederalIncome
             ? max(0, $this->tax_information->getDependentsDeductionAmount())
             : 0;
         $perPeriod = max(0, $annualTax - $annualCredit) / $this->payroll->pay_periods;
-        $amount = round($perPeriod + $this->tax_information->getExtraWithholding(), 2);
-        $this->tax_total = $this->payroll->withholdTax($amount);
 
-        return $this->tax_total;
+        return $this->recordRoundedTax($perPeriod + $this->tax_information->getExtraWithholding());
     }
 }

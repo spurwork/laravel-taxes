@@ -20,7 +20,7 @@ class Medicare extends BaseMedicare
     public function compute(Collection $tax_areas)
     {
         $amount = $this->payroll->getEarnings() * self::TAX_RATE + $this->getAdditionalTaxAmount();
-        $this->tax_total = $this->payroll->withholdTax($amount);
-        return round($this->tax_total, 2);
+
+        return $this->recordRoundedTax($amount);
     }
 }

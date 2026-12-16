@@ -25,12 +25,9 @@ class AlabamaIncome extends AlabamaIncome2023
         }
 
         $annual = $this->getTaxAmountFromTaxBrackets($this->getAdjustedEarnings(), $this->getTaxBrackets());
-        $amount = round(
-            $annual / $this->payroll->pay_periods + $this->getSupplementalIncomeTax() + $this->getAdditionalWithholding(),
-            2
-        );
-        $this->tax_total = $this->payroll->withholdTax($amount);
 
-        return round($this->tax_total, 2);
+        return $this->recordRoundedTax(
+            $annual / $this->payroll->pay_periods + $this->getSupplementalIncomeTax() + $this->getAdditionalWithholding()
+        );
     }
 }
