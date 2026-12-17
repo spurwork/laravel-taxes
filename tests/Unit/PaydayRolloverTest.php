@@ -249,6 +249,29 @@ class PaydayRolloverTest extends TestCase
         }
     }
 
+    public function test_alabama_rounds_exact_half_cents_after_proration(): void
+    {
+        $form = AlabamaIncomeTaxInformation::getDefault();
+        $form->filing_status = AlabamaIncome::FILING_SINGLE;
+        $form->dependents = 2;
+        $this->app->instance(AlabamaIncomeTaxInformation::class, $form);
+        $this->app->instance(FederalIncomeTaxInformation::class, FederalIncomeTaxInformation::getDefault());
+
+        // $165.44 weekly leaves $273 taxable annually. $5.46 / 52 is exactly $0.105.
+        foreach ([[165.43, 52, 0.10], [165.44, 52, 0.11], [165.45, 52, 0.11], [294.94, 26, 0.20]] as [$gross, $periods, $expected]) {
+            $this->pay('2027-01-08', $gross, [], $periods);
+            $payroll = app(Payroll::class);
+            $federal = app(FederalIncome::class);
+            $federal->tax_total = $payroll->withholdTax(35.19);
+            $this->app->instance(FederalIncome::class, $federal);
+            $tax = app(AlabamaIncome::class);
+            $this->assertSame($expected, $tax->compute(new Collection()));
+            $this->assertSame($expected, $tax->getAmount());
+            $this->assertEqualsWithDelta($gross - 35.19 - $expected, $payroll->getNetEarnings(), 1e-10);
+            $this->app->forgetInstance(FederalIncome::class);
+        }
+    }
+
     public function test_alabama_dependent_allowances_include_the_upper_dollar_limit(): void
     {
         $this->app->instance(FederalIncomeTaxInformation::class, FederalIncomeTaxInformation::getDefault());
