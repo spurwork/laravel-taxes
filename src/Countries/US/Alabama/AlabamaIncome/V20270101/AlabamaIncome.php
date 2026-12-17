@@ -18,6 +18,25 @@ class AlabamaIncome extends AlabamaIncome2023
         [100000.01, 300],
     ];
 
+    public function getAnnualGross(): float
+    {
+        // determineEarnings already separated supplemental wages.
+        return $this->payroll->getEarnings() * $this->payroll->pay_periods;
+    }
+
+    protected function getDependentExemption(): float
+    {
+        if (!$this->tax_information->hasDependents()) {
+            return 0.0;
+        }
+
+        // Compare annual ordinary pay in cents after any pretax subtraction.
+        // Do not round GI for the separate standard deduction calculation.
+        $bracket = $this->getTaxBracket(round($this->getAnnualGross(), 2), static::DEPENDENT_EXEMPTION_BRACKETS);
+
+        return $bracket[1] * $this->tax_information->getDependents();
+    }
+
     public function compute(Collection $tax_areas): float
     {
         if ($this->isUserClaimingExemption()) {

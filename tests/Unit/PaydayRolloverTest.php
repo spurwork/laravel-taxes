@@ -5,6 +5,7 @@ namespace Appleton\Taxes\Tests\Unit;
 use Appleton\Taxes\Classes\WorkerTaxes\AreaIncome;
 use Appleton\Taxes\Classes\WorkerTaxes\GeoPoint;
 use Appleton\Taxes\Classes\WorkerTaxes\Payroll;
+use Appleton\Taxes\Classes\WorkerTaxes\TaxableIncome;
 use Appleton\Taxes\Classes\WorkerTaxes\TaxableWage;
 use Appleton\Taxes\Classes\WorkerTaxes\Wage;
 use Appleton\Taxes\Classes\WorkerTaxes\WageType;
@@ -21,6 +22,7 @@ use Appleton\Taxes\Models\Countries\US\FederalIncomeTaxInformation;
 use Appleton\Taxes\Models\Countries\US\Indiana\IndianaIncomeTaxInformation;
 use Appleton\Taxes\Models\Countries\US\NewYork\NewYorkIncomeTaxInformation;
 use Appleton\Taxes\Models\GovernmentalUnitArea;
+use Appleton\Taxes\Models\Tax;
 use Appleton\Taxes\Providers\TaxServiceProvider;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Collection;
@@ -269,6 +271,64 @@ class PaydayRolloverTest extends TestCase
             $this->assertSame($expected, $tax->getAmount());
             $this->assertEqualsWithDelta($gross - 35.19 - $expected, $payroll->getNetEarnings(), 1e-10);
             $this->app->forgetInstance(FederalIncome::class);
+        }
+    }
+
+    public function test_alabama_does_not_subtract_separated_supplemental_wages_twice(): void
+    {
+        $form = AlabamaIncomeTaxInformation::getDefault();
+        $form->filing_status = AlabamaIncome::FILING_MARRIED;
+        $form->dependents = 2;
+        $this->app->instance(AlabamaIncomeTaxInformation::class, $form);
+        $this->app->instance(FederalIncomeTaxInformation::class, FederalIncomeTaxInformation::getDefault());
+
+        $date = Carbon::parse('2026-12-23');
+        $location = new GeoPoint(32.36, -86.30);
+        $wages = collect([
+            new Wage(WageType::SHIFT, $date, $location, 85000, 0, 0, 2400, collect()),
+            new Wage(WageType::SUPPLEMENTAL, $date, $location, 10000, 0, 0, 0, collect()),
+        ]);
+        $this->pay('2027-01-08', 850);
+        $payroll = app(Payroll::class);
+        $payroll->determineEarnings(new TaxableIncome(new Tax(), $wages, collect(), 0));
+        $this->assertSame(850.0, $payroll->getEarnings());
+        $this->assertSame(100.0, $payroll->getSupplementalEarnings());
+        $federal = app(FederalIncome::class);
+        $federal->tax_total = $payroll->withholdTax(35.19);
+        $this->app->instance(FederalIncome::class, $federal);
+
+        $before = $payroll->getNetEarnings();
+        $tax = app(AlabamaIncome::class);
+        $this->assertSame(44200.0, $tax->getAnnualGross());
+        $this->assertSame(34.59, $tax->compute(new Collection()));
+        $this->assertSame(34.59, $tax->getAmount());
+        $this->assertEqualsWithDelta($before - 34.59, $payroll->getNetEarnings(), 1e-10);
+    }
+
+    public function test_alabama_pretax_cents_preserve_dependent_thresholds(): void
+    {
+        $form = AlabamaIncomeTaxInformation::getDefault();
+        $form->filing_status = AlabamaIncome::FILING_MARRIED;
+        $form->dependents = 2;
+        $this->app->instance(AlabamaIncomeTaxInformation::class, $form);
+        $this->app->instance(FederalIncomeTaxInformation::class, FederalIncomeTaxInformation::getDefault());
+
+        $date = Carbon::parse('2026-12-23');
+        $location = new GeoPoint(32.36, -86.30);
+        $cases = [
+            [5000001, 1, 40000.0, 1920.0],
+            [5000002, 1, 41000.01, 1970.0],
+            [10000001, 1, 91000.0, 4470.0],
+            [10000002, 1, 91400.01, 4490.0],
+            [13107205, 3107204, 91400.01, 4490.0],
+        ];
+        foreach ($cases as [$cents, $pretax, $adjusted, $expected]) {
+            $this->pay('2027-01-08', $cents / 100, [], 1);
+            $wages = collect([new Wage(WageType::SHIFT, $date, $location, $cents, 0, 0, 2400, collect())]);
+            app(Payroll::class)->determineEarnings(new TaxableIncome(new Tax(), $wages, collect(), $pretax));
+            $tax = app(AlabamaIncome::class);
+            $this->assertEqualsWithDelta($adjusted, $tax->getAdjustedEarnings(), 1e-10);
+            $this->assertSame($expected, $tax->compute(new Collection()));
         }
     }
 
