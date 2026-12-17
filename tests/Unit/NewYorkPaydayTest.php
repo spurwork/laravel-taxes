@@ -103,6 +103,16 @@ class NewYorkPaydayTest extends TestCase
         }
     }
 
+    public function test_half_cents_round_up_in_both_methods(): void
+    {
+        // 548.13 + (9025 - 8975) × 0.1187 = 554.065.
+        $period = $this->income(24, 0, 0, 9333.35);
+        self::assertSame(554.07, $period->compute(new Collection()));
+        // 1077550 × 0.1045 = 112603.975.
+        $annual = $this->income(1, 0, 0, 1084950);
+        self::assertSame(112603.98, $annual->compute(new Collection()));
+    }
+
     public function test_combined_payments_include_supplemental_wages_only_once(): void
     {
         $tax = $this->income(52, 0, 0, 500);

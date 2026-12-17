@@ -224,6 +224,16 @@ class NewYorkIncome extends BaseNewYorkIncome
         return max(0, $this->tax_information->ny_additional_withholding);
     }
 
+    private function periodTax(float $excess, float $rate, float $base, int $periods): float
+    {
+        // All schedules use cent amounts and four-decimal rates. Retain
+        // fractional cents through proration, then round half up once.
+        $cents = (int)round($excess * 100);
+        $basisPoints = (int)round($rate * 10000);
+        $scaled = $cents * $basisPoints + (int)round($base * 100) * 10000;
+        return intdiv($scaled + 5000 * $periods, 10000 * $periods) / 100;
+    }
+
     public function compute(Collection $tax_areas)
     {
         if ($this->isUserClaimingExemption()) {
@@ -240,12 +250,10 @@ class NewYorkIncome extends BaseNewYorkIncome
         if ($annual >= $minimum || $net >= self::PARAMETERS[$schedule][$column]) {
             $annual = max($annual, $minimum);
             $rate = $annual >= 25000000 ? 0.117 : ($annual >= 5000000 ? 0.111 : 0.1045);
-            $amount = $annual * $rate / $periods;
+            $amount = $this->periodTax($annual, $rate, 0, $periods);
         } else {
-            $amount = $this->getTaxAmountFromTaxBrackets($net, $this->getTaxBrackets());
-            if ($schedule === 1) {
-                $amount /= $periods;
-            }
+            [$lower, $rate, $base] = $this->getTaxBracket($net, $this->getTaxBrackets());
+            $amount = $this->periodTax($net - $lower, $rate, $base, $schedule === 1 ? $periods : 1);
         }
 
         return $this->recordRoundedTax($amount + $this->getAdditionalWithholding());
