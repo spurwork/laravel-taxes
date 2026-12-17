@@ -251,6 +251,91 @@ class PaydayRolloverTest extends TestCase
         }
     }
 
+    public function test_alabama_rounds_only_the_standard_deduction_lookup_on_january_paydays(): void
+    {
+        $form = AlabamaIncomeTaxInformation::getDefault();
+        $form->filing_status = AlabamaIncome::FILING_SEPERATE;
+        $this->app->instance(AlabamaIncomeTaxInformation::class, $form);
+        $this->app->instance(FederalIncomeTaxInformation::class, FederalIncomeTaxInformation::getDefault());
+
+        $area = new GovernmentalUnitArea();
+        $area->name = 'US';
+        $date = Carbon::parse('2026-12-23');
+        $wage = new Wage(WageType::SHIFT, $date, new GeoPoint(32.36, -86.30), 25480, 0, 0, 2400, collect());
+        $this->pay('2026-12-31', 254.80, areas: ['US' => new AreaIncome($area, collect([$wage]), collect())]);
+        $this->assertEquals(4162, app(AlabamaIncome::class)->getStandardDeduction());
+
+        // With zero federal withholding, $254.80 × 52 leaves $7,675.60 taxable after $4,074 and $1,500.
+        foreach ([
+            [254.79, 4162, 7587.08, 6.53],
+            [254.80, 4074, 7675.60, 6.61],
+            [254.81, 4074, 7676.12, 6.61],
+        ] as [$gross, $deduction, $adjusted, $expected]) {
+            $this->pay('2027-01-08', $gross);
+            $tax = app(AlabamaIncome::class);
+            $this->assertEqualsWithDelta($gross * 52, $tax->getAnnualGross(), 1e-10);
+            $this->assertEquals($deduction, $tax->getStandardDeduction());
+            $this->assertEqualsWithDelta($adjusted, $tax->getAdjustedEarnings(), 1e-10);
+            $this->assertSame($expected, $tax->compute(new Collection()));
+            $this->assertSame($expected, $tax->getAmount());
+            $this->assertEqualsWithDelta($gross - $expected, app(Payroll::class)->getNetEarnings(), 1e-10);
+        }
+
+        // The revised $6.61 calculation must still respect the remaining cash.
+        $this->pay('2027-01-08', 254.80);
+        $payroll = app(Payroll::class);
+        $payroll->withholdTax(248.25);
+        $tax = app(AlabamaIncome::class);
+        $this->assertSame(6.55, $tax->compute(new Collection()));
+        $this->assertSame(6.55, $tax->getAmount());
+        $this->assertEqualsWithDelta(0.0, $payroll->getNetEarnings(), 1e-10);
+    }
+
+    public function test_alabama_standard_deduction_half_dollars_and_minimums_by_filing_status(): void
+    {
+        $this->app->instance(FederalIncomeTaxInformation::class, FederalIncomeTaxInformation::getDefault());
+        // January 2026 employer booklet, printed p. 8. The draft tests half-up at ties.
+        foreach ([
+            [AlabamaIncome::FILING_ZERO, 26000, 3000, 2975, 35500, 2500],
+            [AlabamaIncome::FILING_SINGLE, 26000, 3000, 2975, 35500, 2500],
+            [AlabamaIncome::FILING_HEAD_OF_HOUSEHOLD, 26000, 5200, 5065, 35500, 2500],
+            [AlabamaIncome::FILING_MARRIED, 26000, 8500, 8325, 35500, 5000],
+            [AlabamaIncome::FILING_SEPERATE, 13000, 4250, 4162, 17750, 2500],
+        ] as [$status, $first, $maximum, $next, $last, $floor]) {
+            $form = AlabamaIncomeTaxInformation::getDefault();
+            $form->filing_status = $status;
+            $this->app->instance(AlabamaIncomeTaxInformation::class, $form);
+            foreach ([
+                [$first - 0.51, $maximum],
+                [$first - 0.50, $next],
+                [$first - 0.49, $next],
+                [$last - 0.50, $floor],
+                [$last + 1000, $floor],
+            ] as [$gross, $expected]) {
+                $this->pay('2027-01-01', $gross, [], 1);
+                $this->assertEquals($expected, app(AlabamaIncome::class)->getStandardDeduction(), "$status at $gross");
+            }
+        }
+    }
+
+    public function test_alabama_separate_filer_boundaries_use_the_same_schedule_across_pay_periods(): void
+    {
+        $form = AlabamaIncomeTaxInformation::getDefault();
+        $form->filing_status = AlabamaIncome::FILING_SEPERATE;
+        $this->app->instance(AlabamaIncomeTaxInformation::class, $form);
+        $this->app->instance(FederalIncomeTaxInformation::class, FederalIncomeTaxInformation::getDefault());
+
+        foreach ([
+            [16499.98, 1, 2930], [16499.99, 1, 2930], [16500.00, 1, 2930],
+            [16749.99, 1, 2842], [620.37, 27, 2842], // Same $16,749.99 annual gross.
+            [16999.99, 1, 2754], [17249.99, 1, 2666], [17499.99, 1, 2578],
+            [17749.49, 1, 2578], [17749.50, 1, 2500], [17749.99, 1, 2500],
+        ] as [$gross, $periods, $expected]) {
+            $this->pay('2027-01-08', $gross, [], $periods);
+            $this->assertEquals($expected, app(AlabamaIncome::class)->getStandardDeduction(), "$gross x $periods");
+        }
+    }
+
     public function test_alabama_rounds_exact_half_cents_after_proration(): void
     {
         $form = AlabamaIncomeTaxInformation::getDefault();

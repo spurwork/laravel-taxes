@@ -24,6 +24,20 @@ class AlabamaIncome extends AlabamaIncome2023
         return $this->payroll->getEarnings() * $this->payroll->pay_periods;
     }
 
+    public function getStandardDeduction(): int
+    {
+        // ALDOR 810-3-71-.02(1)(b)3 permits nearest-dollar GI for this lookup.
+        // This draft uses half-up at ties. Keep actual wages and dependent tiers in cents.
+        // https://admincode.alaleg.gov/api/chapter/810-3-71#page=4
+        $schedule = static::STANDARD_DEDUCTIONS[$this->tax_information->getFilingStatus()];
+        $annualCents = (int) round($this->getAnnualGross() * 100);
+        $lookup = intdiv(max(0, $annualCents) + 50, 100);
+        $firstStep = (int) ceil($schedule['base']);
+        $steps = $lookup < $firstStep ? 0 : 1 + intdiv($lookup - $firstStep, $schedule['modifier']['per']);
+
+        return max($schedule['floor'], $schedule['amount'] - $steps * $schedule['modifier']['amount']);
+    }
+
     protected function getDependentExemption(): float
     {
         if (!$this->tax_information->hasDependents()) {
@@ -31,7 +45,6 @@ class AlabamaIncome extends AlabamaIncome2023
         }
 
         // Compare annual ordinary pay in cents after any pretax subtraction.
-        // Do not round GI for the separate standard deduction calculation.
         $bracket = $this->getTaxBracket(round($this->getAnnualGross(), 2), static::DEPENDENT_EXEMPTION_BRACKETS);
 
         return $bracket[1] * $this->tax_information->getDependents();
