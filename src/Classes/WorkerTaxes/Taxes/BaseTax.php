@@ -34,6 +34,16 @@ abstract class BaseTax
         return $this->tax_total;
     }
 
+    // Only the new payday rules opt in. Round before reducing the available
+    // net, then record the amount actually withheld if the check was capped.
+    protected function recordRoundedTax(float $amount): float
+    {
+        $amount = round($amount, 2);
+        $this->tax_total = static::WITHHELD ? round($this->payroll->withholdTax($amount), 2) : $amount;
+
+        return $this->tax_total;
+    }
+
     public function getEarnings()
     {
         return $this->payroll->getEarnings();
