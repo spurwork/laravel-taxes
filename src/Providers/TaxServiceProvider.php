@@ -1533,7 +1533,8 @@ class TaxServiceProvider extends ServiceProvider
                             || is_a($interface, BaseStateIncome::class, true)
                             || is_a($interface, BaseLocalIncome::class, true)
                             || is_a($interface, StateUnemployment::class, true);
-                        $date = $byPayday && $payroll->getPayDate()->year >= 2027
+                        // A pre-2027 advance must not select a newer table from the work start.
+                        $date = $byPayday && ($payroll->getPayDate()->year >= 2027 || $payroll->getStartDate()->year >= 2027)
                             ? $payroll->getPayDate()
                             : $payroll->getStartDate();
                         $implementation = self::resolveImplementation($interface, $date);

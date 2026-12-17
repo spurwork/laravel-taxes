@@ -48,6 +48,23 @@ class PaydayRolloverTest extends TestCase
         ]]));
     }
 
+    public function test_december_payment_for_january_work_keeps_historical_rules(): void
+    {
+        $this->app->instance(Payroll::class, $this->app->make(Payroll::class, ['parameters' => [
+            'user' => null,
+            'start_date' => Carbon::parse('2027-01-05'),
+            'end_date' => Carbon::parse('2027-01-11'),
+            'pay_date' => Carbon::parse('2026-12-31'),
+            'earnings' => 1000,
+            'total_earnings' => 1000,
+        ]]));
+        $this->app->instance(FederalIncomeTaxInformation::class, FederalIncomeTaxInformation::getDefault());
+
+        $this->assertSame(168600, app(SocialSecurity::class)::WAGE_BASE);
+        $this->assertSame(168600, app(SocialSecurityEmployer::class)::WAGE_BASE);
+        $this->assertInstanceOf(\Appleton\Taxes\Countries\US\FederalIncome\V20240101\FederalIncome::class, app(FederalIncome::class));
+    }
+
     public function test_same_december_work_switches_on_payday_and_resets_the_cap(): void
     {
         $prior = [SocialSecurity::class => collect([
